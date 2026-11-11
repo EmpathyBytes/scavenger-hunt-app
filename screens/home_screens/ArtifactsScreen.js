@@ -97,7 +97,7 @@ const ArtifactsScreen = ({ setScreenIndex, navigation }) => {
                   style={{ fontSize: 16, textAlign: "center" }}
                   onPress={() =>
                     navigation?.navigate &&
-                    navigation.navigate("ArtifactInfoScreen", {
+                    navigation.navigate("Viewer", {
                       foundItem: item,
                     })
                   }
@@ -113,7 +113,7 @@ const ArtifactsScreen = ({ setScreenIndex, navigation }) => {
                   image={require("../../assets/QuestionMark.png")}
                   onPress={() =>
                     navigation?.navigate &&
-                    navigation.navigate("ArtifactInfoScreen", {
+                    navigation.navigate("Viewer", {
                       foundItem: {
                         ...item,
                         name: "Artifact Hint",
