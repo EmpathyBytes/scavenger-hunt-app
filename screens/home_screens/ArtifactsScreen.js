@@ -113,15 +113,9 @@ const ArtifactsScreen = ({ setScreenIndex, navigation }) => {
                   image={require("../../assets/QuestionMark.png")}
                   onPress={() =>
                     navigation?.navigate &&
-                    navigation.navigate("ArtifactInfoScreen", {
-                      foundItem: {
-                        ...item,
-                        name: "Artifact Hint",
-                        description:
-                          item?.hint ||
-                          item?.locationHint ||
-                          "Hint coming soon.",
-                      },
+                    navigation.navigate("Viewer", {
+                      modelUrl: "https://cdn.tinyglb.com/models/9fcd353bf4be439ea2191fe37652835d.glb",
+                      title: item.name,
                     })
                   }
                 />
