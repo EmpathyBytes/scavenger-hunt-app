@@ -9,6 +9,7 @@ import { useServices } from '../../contexts/ServiceContext';
 import { getPlayerPoints } from '../../services/PointService';
 import { ref, onValue } from "firebase/database";
 import { database } from "../../firebase_config";
+import { DATABASE_CONFIG } from "../../config/config";
 import Input from "../../components/Input";
 
 const SettingsScreen = () => {
@@ -57,7 +58,7 @@ const SettingsScreen = () => {
 useEffect(() => { //dynamically updates points
   if (!userData?.currentSession || !user?.uid) return;
 
-  const pointsRef = ref(database, `development_node/users/${user.uid}/sessionsJoined/${userData.currentSession}/points`);
+  const pointsRef = ref(database, `${DATABASE_CONFIG.baseNode}/sessions/${userData.currentSession}/participants/${user.uid}/points`);
 
   const unsubscribe = onValue(pointsRef, (snapshot) => { //live listener for points
     const val = snapshot.val();

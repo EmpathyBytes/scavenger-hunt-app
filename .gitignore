@@ -40,3 +40,5 @@ firebase_config.js
 
 # service account key
 config/serviceAccountKey.json
+# IDE
+.idea/

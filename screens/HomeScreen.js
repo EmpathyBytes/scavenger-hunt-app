@@ -25,20 +25,85 @@ import BottomSheet, {
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import MapView, { Marker } from "react-native-maps";
 import * as Location from "expo-location";
+import Entypo from "@expo/vector-icons/Entypo";
 import LeaderboardScreen from "./home_screens/LeaderboardScreen";
 import { useAuth } from "../contexts/AuthContext";
 import { useServices } from "../contexts/ServiceContext";
 import { LocationsContext } from "../contexts/LocationsContext";
-import { ArtifactsContext } from "../contexts/ArtifactsContext";
+import {
+  ArtifactsContext,
+  useFoundLocationIds,
+} from "../contexts/ArtifactsContext";
 import { UserService } from "../services/UserService";
-import { DATABASE_CONFIG } from "../config/config";
-import { database } from "../firebase_config";
-import { ref, onValue } from "firebase/database";
 import LocationModal from "../components/LocationModal";
 import EndGameModal from "../components/EndGameModal";
 import BasicButton from "../components/BasicButton";
 
 const { height, width } = Dimensions.get("window");
+
+// Artifacts don't carry a points value in the schema, so every find is worth
+// the same flat amount for now.
+const POINTS_PER_ARTIFACT = 10;
+
+// How close (in meters) a player must be to an artifact to find it.
+const FIND_RADIUS_METERS = 50;
+
+// Longest to wait for a location reading before giving up.
+const LOCATION_TIMEOUT_MS = 15000;
+
+// Rejects if `promise` hasn't settled within `ms` milliseconds.
+function withTimeout(promise, ms) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Timed out")), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+// Size of the find button's magnifying-glass icon. In Entypo's
+// magnifying-glass the lens hole spans about 20%–64% of the icon on both
+// axes, so the solid lens fill (styles.findIconLens) is placed at 17% and
+// sized at 50% of the icon: slightly larger than the hole so its edge tucks
+// under the ring and no gap shows.
+// At 42 the glass is about 33pt across, the same visible size as the About Us
+// icon's circle, and its center lines up with that circle's.
+const FIND_ICON_SIZE = 42;
+
+// Bundled pictures for artifacts, keyed by catalog ID (see
+// scripts/artifacts.json). Stand-in until the 3D model viewer is used for the
+// reveal.
+const LOCAL_ARTIFACT_IMAGES = {
+  artifact4: require("../assets/Buzz_Statue.png"), // Buzz Diversity Statue
+  artifact5: require("../assets/modelairplane.png"), // Model Plane
+  artifact6: require("../assets/Bookend.png"), // Bookend
+  artifact7: require("../assets/band_uniform.png"), // Band Uniform and Band Hat
+  artifact8: require("../assets/football.png"), // Football
+  artifact12: require("../assets/Ratcap.png"), // Rat Cap
+  artifact14: require("../assets/center_street_north.jpg"), // CENTER STREET
+};
+
+/**
+ * Returns the <Image> source for the picture shown in the "Artifact found!"
+ * modal. Tries each option in order and uses the first one available:
+ *   1. The artifact's imageUrl from the database (a remote image), if set.
+ *   2. A picture bundled with the app for that artifact ID
+ *      (LOCAL_ARTIFACT_IMAGES above).
+ *   3. The bee placeholder, so the reveal always shows a picture even for
+ *      artifacts that have neither.
+ *
+ * The fallback lives here rather than as a default in LocationModal because
+ * LocationModal is also used for messages that shouldn't show a picture,
+ * such as "No Artifact Nearby".
+ */
+function getArtifactImageSource(artifact) {
+  if (typeof artifact?.imageUrl === "string" && artifact.imageUrl.trim()) {
+    return { uri: artifact.imageUrl };
+  }
+  return (
+    LOCAL_ARTIFACT_IMAGES[artifact?.id] ??
+    require("../assets/bee_placeholder.png")
+  );
+}
 
 // Add new helper to calculate distance
 function getDistanceMeters(lat1, lon1, lat2, lon2) {
@@ -59,12 +124,12 @@ function getDistanceMeters(lat1, lon1, lat2, lon2) {
 const HomeScreen = ({ navigation }) => {
   const location = useRef({});
   const { locations } = useContext(LocationsContext); // Always up-to-date
-  const { artifacts } = useContext(ArtifactsContext); // Access artifacts from context
+  const { artifacts, foundArtifactIds } = useContext(ArtifactsContext); // Access artifacts from context
   const { user } = useAuth();
   const { userService, sessionService  } = useServices();
   const [errorMsg, setErrorMsg] = useState({});
   const [currentSession, setCurrentSession] = useState(null);
-  const [foundLocationIds, setFoundLocationIds] = useState([]);
+  const foundLocationIds = useFoundLocationIds();
 
 useEffect(() => {
     const fetchCurrentSession = async () => {
@@ -90,39 +155,6 @@ useEffect(() => {
     fetchCurrentSession();
   }, [user, userService]);
 
-  // Set up real-time listener for found locations
-  useEffect(() => {
-    if (!user?.uid || !userService) return;
-
-    let unsubscribe = null;
-
-    const setupListener = async () => {
-      try {
-        const sessionId = await userService.getCurrentSession(user.uid);
-        if (!sessionId) return;
-
-        // Set up real-time listener for found locations
-        const foundLocationsPath = `${DATABASE_CONFIG.baseNode}/users/${user.uid}/sessionsJoined/${sessionId}/locationsFound`;
-        const foundLocationsRef = ref(database, foundLocationsPath);
-
-        unsubscribe = onValue(foundLocationsRef, (snapshot) => {
-          const locationsMap = snapshot.val() || {};
-          setFoundLocationIds(Object.keys(locationsMap));
-        });
-      } catch (error) {
-        console.error("Error setting up found locations listener:", error);
-      }
-    };
-
-    setupListener();
-
-    return () => {
-      if (unsubscribe) {
-        unsubscribe();
-      }
-    };
-  }, [user, userService, currentSession]);
-
   const [mapReady, setMapReady] = useState(false);
   const [forceReload, setForceReload] = useState(0);
 
@@ -133,10 +165,15 @@ useEffect(() => {
     title: "",
     description: "",
   });
+  // Blocks a second tap while a find is running.
+  const findInProgress = useRef(false);
   // Load font
   const [fontsLoaded] = useFonts({
     Figtree_400Regular,
     Figtree_600SemiBold,
+    // Icon font for the find button, loaded up front so the lens fill never
+    // shows before the magnifying glass outline.
+    ...Entypo.font,
   });
 
   const bottomSheetRef = useRef(null);
@@ -167,9 +204,34 @@ useEffect(() => {
       typeof location.longitude === "number"
   );
 
-  async function handleCheckNearbyLocation() {
+  async function handleFindArtifact() {
+    // Ignore taps while a find is already in flight, so a double-tap can't
+    // award the same artifact twice.
+    if (findInProgress.current) return;
+    findInProgress.current = true;
     try {
-      let { status } = await Location.requestForegroundPermissionsAsync();
+      const userId = user?.uid;
+      const sessionId = currentSession?.sessionId;
+      if (!userId || !sessionId) {
+        Alert.alert("Error", "User or session not found.");
+        return;
+      }
+
+      const findable = (Array.isArray(artifacts) ? artifacts : []).filter(
+        (a) =>
+          a &&
+          typeof a.latitude === "number" &&
+          typeof a.longitude === "number"
+      );
+      if (findable.length === 0) {
+        Alert.alert(
+          "Artifacts not loaded",
+          "Please wait a moment for artifacts to load, then try again."
+        );
+        return;
+      }
+
+      const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== "granted") {
         Alert.alert(
           "Location permission required",
@@ -177,92 +239,92 @@ useEffect(() => {
         );
         return;
       }
-      if (!Array.isArray(locations) || locations.length === 0) {
+      // Without a time limit, a reading that never arrives (indoors, or on
+      // some Android phones) would leave the find button ignoring every tap.
+      let pos;
+      try {
+        pos = await withTimeout(
+          Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.High,
+          }),
+          LOCATION_TIMEOUT_MS
+        );
+      } catch {
         Alert.alert(
-          "Locations not loaded",
-          "Please wait a moment for locations to load, then try again."
+          "Couldn't get your location",
+          "Make sure location services are on, then try again. Moving outdoors helps."
         );
         return;
       }
-      const pos = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Highest,
-      });
-      const { latitude, longitude } = pos.coords;
-      let found = null;
-      for (const loc of locations) {
-        if (
-          typeof loc.latitude === "number" &&
-          typeof loc.longitude === "number"
-        ) {
-          const dist = getDistanceMeters(
-            latitude,
-            longitude,
-            loc.latitude,
-            loc.longitude
-          );
-          if (dist <= 50) {
-            found = loc;
-            break;
-          }
-        }
-      }
-      if (found) {
-        if (foundLocationIds.includes(found.id)) {
-          Alert.alert(
-            "Already Found",
-            `You have already found: ${found.name || found.id}`
-          );
-          return;
-        }
-        const userId = user?.uid;
-        const sessionId = currentSession.sessionId;
-        if (!userId || !sessionId) {
-          Alert.alert("Error", "User or session not found.");
-          return;
-        }
-        await userService.addFoundLocation(userId, sessionId, found.id);
-        // Before awarding artifacts on location found, collect artifact IDs correctly
-        const artifactIds =
-          found.artifacts &&
-          typeof found.artifacts === "object" &&
-          !Array.isArray(found.artifacts)
-            ? Object.keys(found.artifacts)
-            : [];
-        console.log("Artifact IDs for reward:", artifactIds);
-        let pointsToAdd = 0;
-        const artifactsArray = Array.isArray(artifacts) ? artifacts : [];
-        const artifactNames = [];
-        for (const artifactId of artifactIds) {
-          await userService.addFoundArtifact(userId, sessionId, artifactId);
-          const artifactObj = artifactsArray.find(
-            (a) => a && a.id === artifactId
-          );
-          const artifactLabel = artifactObj?.name || artifactId;
-          artifactNames.push(artifactLabel);
-          if (artifactObj && typeof artifactObj.points === "number") {
-            pointsToAdd += artifactObj.points;
-          }
-        }
-        await userService.updatePoints(userId, sessionId, pointsToAdd);
+      const { latitude, longitude, accuracy } = pos.coords;
 
-        const artifactsDescription =
-          artifactNames.length > 0
-            ? `Artifacts:\n- ${artifactNames.join("\n- ")}`
-            : "Artifacts:\n- None";
-        setLocationModalContent({
-          title: found.name || found.id,
-          description: artifactsDescription,
-        });
-        setLocationModalVisible(true);
-      } else {
-        setLocationModalContent({
-          title: "No Location Nearby",
-          description: "Keep looking!",
-        });
-        setLocationModalVisible(true);
+      // A reading less precise than the find radius can't tell whether the
+      // player is at an artifact (e.g. iOS "approximate location", or GPS
+      // still warming up), so don't guess.
+      if (typeof accuracy === "number" && accuracy > FIND_RADIUS_METERS) {
+        Alert.alert(
+          "Location not precise enough",
+          `Your location is only accurate to about ${Math.round(accuracy)} m. ` +
+            "Wait a few seconds or move to an open area, and make sure " +
+            "Precise Location is turned on for this app, then try again."
+        );
+        return;
       }
+
+      // Every artifact within range, nearest first.
+      const inRange = findable
+        .map((a) => ({
+          artifact: a,
+          dist: getDistanceMeters(latitude, longitude, a.latitude, a.longitude),
+        }))
+        .filter(({ dist }) => dist <= FIND_RADIUS_METERS)
+        .sort((x, y) => x.dist - y.dist);
+
+      const nearestUnfound = inRange.find(
+        ({ artifact }) => !foundArtifactIds.includes(artifact.id)
+      );
+
+      if (!nearestUnfound) {
+        if (inRange.length > 0) {
+          const label = inRange[0].artifact.name || inRange[0].artifact.id;
+          Alert.alert("Already Found", `You have already found: ${label}`);
+        } else {
+          setLocationModalContent({
+            title: "No Artifact Nearby",
+            description: "Keep looking!",
+          });
+          setLocationModalVisible(true);
+        }
+        return;
+      }
+
+      const { artifact } = nearestUnfound;
+      // Marks it found and awards points in one atomic write.
+      const recorded = await sessionService.recordFoundArtifact(
+        sessionId,
+        userId,
+        artifact.id,
+        POINTS_PER_ARTIFACT
+      );
+      if (!recorded) {
+        Alert.alert(
+          "Already Found",
+          `You have already found: ${artifact.name || artifact.id}`
+        );
+        return;
+      }
+
+      // Picture reveal for now; may become the 3D model viewer later.
+      setLocationModalContent({
+        title: "Artifact found!",
+        description: `${artifact.name || artifact.id}\n+${POINTS_PER_ARTIFACT} points`,
+        image: getArtifactImageSource(artifact),
+      });
+      setLocationModalVisible(true);
     } catch (err) {
-      Alert.alert("Error", `Failed to check nearby location: ${err}`);
+      Alert.alert("Error", `Failed to find artifact: ${err?.message ?? err}`);
+    } finally {
+      findInProgress.current = false;
     }
   }
 
@@ -295,25 +357,26 @@ useEffect(() => {
       {currentSession && currentSession?.creatorId === user?.uid && (<View style={styles.endGameButtonWrapper}>
         <BasicButton backgroundColor={COLORS.red} text={"End Game"} fontFamily={"Figtree_600SemiBold"} fontSize={SIZES.body_small} textColor={COLORS.white} onPress={()=> setEndGameModalVisible(true)}></BasicButton>
       </View>)}
-      <View style={styles.infoButtonWrapper}>
-        <TouchableOpacity
-          style={{ position: "absolute", top: "1%", right: "1%" }}
-          onPress={() => navigation.navigate("AboutUsScreen")}
-        >
+      {/* Find and About Us buttons side by side in one row, so they stay
+          aligned and evenly spaced on every screen size. */}
+      <View style={styles.topRightButtons}>
+        <TouchableOpacity onPress={handleFindArtifact}>
+          <View style={styles.findIcon}>
+            {/* Glass-colored fill behind the hollow lens so the icon stays
+                visible over the map. Drawn first, so it sits under the
+                glyph. */}
+            <View style={styles.findIconLens} />
+            <Entypo
+              name="magnifying-glass"
+              size={FIND_ICON_SIZE}
+              color={COLORS.navy}
+            />
+          </View>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => navigation.navigate("AboutUsScreen")}>
           <Image
             style={styles.infoIcon}
             source={require("../assets/info-button.png")}
-          />
-        </TouchableOpacity>
-      </View>
-      <View style={styles.findButtonWrapper}>
-        <TouchableOpacity
-          style={{ position: "absolute", top: "20%", right: "20%" }}
-          onPress={handleCheckNearbyLocation}
-        >
-          <Image
-            style={styles.infoIcon}
-            source={require("../assets/locations.png")}
           />
         </TouchableOpacity>
       </View>
@@ -407,6 +470,7 @@ useEffect(() => {
         setModalVisible={setLocationModalVisible}
         title={locationModalContent.title}
         description={locationModalContent.description}
+        image={locationModalContent.image}
       />
       <EndGameModal
         visible={endGameModalVisible}
@@ -484,17 +548,29 @@ const styles = StyleSheet.create({
     borderRadius: "20%",
     backgroundColor: "#E04F39",
   },
-  infoButtonWrapper: {
+  // Same spot the About Us button used before. The buttons need no gap: the
+  // transparent margins inside both icons already leave about 13pt of space
+  // between what you see.
+  topRightButtons: {
     position: "absolute",
     top: "6%",
     right: "3%",
     zIndex: 5,
+    flexDirection: "row",
+    alignItems: "flex-start",
   },
-  findButtonWrapper: {
+  findIcon: {
+    width: FIND_ICON_SIZE,
+    height: FIND_ICON_SIZE,
+  },
+  findIconLens: {
     position: "absolute",
-    top: "6%",
-    right: "16%",
-    zIndex: 5,
+    left: FIND_ICON_SIZE * 0.17,
+    top: FIND_ICON_SIZE * 0.17,
+    width: FIND_ICON_SIZE * 0.5,
+    height: FIND_ICON_SIZE * 0.5,
+    borderRadius: FIND_ICON_SIZE * 0.25,
+    backgroundColor: "#B3DCEE",
   },
   modal: {
     flex: 1,

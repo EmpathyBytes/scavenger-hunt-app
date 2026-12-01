@@ -1,6 +1,6 @@
 import React from "react";
 import { Text, View, StyleSheet, Image } from "react-native";
-import { COLORS, SIZES } from "../components/theme";
+import { COLORS, SIZES, SPACING } from "../components/theme";
 import {
   Figtree_400Regular,
   Figtree_600SemiBold,
@@ -46,7 +46,7 @@ const ArtifactInfoScreen = ({ navigation, route }) => {
       />
       <Text style={styles.infoLabel}>{foundItem?.name || "No Name"}</Text>
       {/* Placeholder image. You may use foundItem?.imageUrl if it exists */}
-      <Image source={image} style={styles.image} />
+      <Image source={image} style={styles.image} resizeMode="contain" />
 
       <Text style={styles.infoText}>
         {foundItem?.hint ||
@@ -68,24 +68,24 @@ const styles = StyleSheet.create({
     fontFamily: "Figtree_600SemiBold",
     fontSize: 50,
     marginTop: 50,
-    marginBottom: 10,
+    // Same gap above and below the image (see infoText's marginTop), so the
+    // image sits evenly between the title and the hint.
+    marginBottom: SPACING.xxl,
     textAlign: "center",
   },
   infoText: {
     fontFamily: "Figtree_400Regular",
     fontSize: 20,
-    marginTop: 50,
+    marginTop: SPACING.xxl,
     marginBottom: 20,
     textAlignVertical: "center",
     paddingHorizontal: 20,
     textAlign: "center",
   },
-  // Uncomment if using image
   image: {
-      width: 120,
-      height: 120,
+      width: "80%",
+      height: 200,
       alignSelf: 'center',
-      marginBottom: 16,
   },
 });
 

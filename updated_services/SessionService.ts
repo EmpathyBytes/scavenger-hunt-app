@@ -1,7 +1,7 @@
 import { BaseService } from './BaseService';
 import { GameState, Session } from '../types/updated_database';
 import { useAuth } from '../contexts/AuthContext';
-import { get } from 'firebase/database';
+import { get, runTransaction } from 'firebase/database';
 
 /**
  * Label shown for a player in leaderboards and player lists
@@ -346,6 +346,63 @@ export class SessionService extends BaseService {
     if (!session.artifacts || !session.artifacts[artifactId]) throw new Error('Artifact is not part of this session');
 
     await this.setData(`sessions/${sessionId}/participants/${userId}/foundArtifacts/${artifactId}`, true);
+  }
+
+  /**
+   * Records that a player found an artifact and awards its points, as one
+   * atomic write
+   *
+   * Unlike calling addFoundArtifact and then addPoints, this:
+   * - Never leaves an artifact marked found without its points (or the
+   *   reverse): both change together or not at all
+   * - Never awards the same artifact twice, even if two finds race
+   * - Downloads only the player's own participant record, not the whole session
+   *
+   * @param sessionId - Unique identifier for the session
+   * @param userId - User ID of the participant
+   * @param artifactId - Artifact ID found by the user
+   * @param points - Points to award for the find
+   * @returns true if the find was recorded, false if the player had already
+   *          found this artifact (nothing is changed)
+   * @throws Error if the artifact is not part of the session
+   * @throws Error if the user is not part of the session
+   */
+  async recordFoundArtifact(
+    sessionId: string,
+    userId: string,
+    artifactId: string,
+    points: number
+  ): Promise<boolean> {
+    if (!(await this.exists(`sessions/${sessionId}/artifacts/${artifactId}`))) {
+      throw new Error('Artifact is not part of this session');
+    }
+
+    let alreadyFound = false;
+    const result = await runTransaction(
+      this.getRef(`sessions/${sessionId}/participants/${userId}`),
+      (participant: any) => {
+        // The first attempt may run on an empty local cache. Returning null
+        // (instead of aborting) makes Firebase retry with the server's value;
+        // if the server has no participant either, nothing is written.
+        if (participant === null) return null;
+
+        if (participant.foundArtifacts?.[artifactId]) {
+          alreadyFound = true;
+          return; // abort: leave the record unchanged
+        }
+        alreadyFound = false;
+        return {
+          ...participant,
+          points: (participant.points ?? 0) + points,
+          foundArtifacts: { ...(participant.foundArtifacts ?? {}), [artifactId]: true },
+        };
+      }
+    );
+
+    if (!result.snapshot.exists()) {
+      throw new Error('User is not part of this session');
+    }
+    return !alreadyFound;
   }
 
   /**
