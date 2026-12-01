@@ -583,6 +583,71 @@ export class SessionService extends BaseService {
    * @param callback Function called when data changes, receiving updated session object
    * @returns Function that unsubscribes the listener
    */
+  /**
+   * Subscribes to a session's leaderboard
+   *
+   * Like getSessionLeaderboardEntries, but live: the callback runs right away
+   * and again whenever a player's points change or a player joins or leaves.
+   * - Listens only to sessions/{sessionId}/participants, not the whole session
+   * - Looks up each player's display name once and reuses it
+   * - Entries are ordered by points, highest first
+   *
+   * @param sessionId - Session to follow
+   * @param callback - Receives the current entries after each change
+   * @param onError - Optional; called if building the entries fails
+   * @returns Function that stops listening
+   */
+  subscribeToLeaderboardEntries(
+    sessionId: string,
+    callback: (
+      entries: Array<{ userId: string; displayName: string; points: number }>
+    ) => void,
+    onError?: (error: unknown) => void
+  ): () => void {
+    const displayNames = new Map<string, string>();
+    let latestUpdate = 0;
+    let active = true;
+
+    const unsubscribe = this.subscribe<Record<string, { points?: number }>>(
+      `sessions/${sessionId}/participants`,
+      async (participants) => {
+        // Name lookups are async, so an older update can finish after a newer
+        // one. Only the newest update is reported.
+        const update = ++latestUpdate;
+        try {
+          const entries = await Promise.all(
+            Object.entries(participants ?? {}).map(async ([userId, participant]) => {
+              if (!displayNames.has(userId)) {
+                displayNames.set(
+                  userId,
+                  playerLabel(
+                    userId,
+                    await this.getData<string>(`users/${userId}/displayName`)
+                  )
+                );
+              }
+              return {
+                userId,
+                displayName: displayNames.get(userId) as string,
+                points: participant?.points ?? 0,
+              };
+            })
+          );
+          if (!active || update !== latestUpdate) return;
+          entries.sort((a, b) => b.points - a.points);
+          callback(entries);
+        } catch (error) {
+          if (active && update === latestUpdate) onError?.(error);
+        }
+      }
+    );
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }
+
   subscribeToSession(sessionId: string, callback: (session: Session | null) => void) {
     return this.subscribe(`sessions/${sessionId}`, (data) => {
       if (!data) {
