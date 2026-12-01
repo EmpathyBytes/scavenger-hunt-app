@@ -544,9 +544,6 @@ const styles = StyleSheet.create({
     top: "6%",
     left: "3%",
     zIndex: 5,
-    padding: "2%",
-    borderRadius: "20%",
-    backgroundColor: "#E04F39",
   },
   // Same spot the About Us button used before. The buttons need no gap: the
   // transparent margins inside both icons already leave about 13pt of space
