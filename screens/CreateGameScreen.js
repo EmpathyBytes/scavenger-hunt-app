@@ -218,6 +218,268 @@ const CreateGameScreen = ({ navigation }) => {
     };
   }, [baseNode]);
 
+  // ======================= DEV TEST ARTIFACTS =======================
+  // Adds test artifacts around YOUR current location to the "Select
+  // Artifacts" list, so you can test finding artifacts in Expo. Full guide:
+  // ARTIFACT_FINDING_TESTING_GUIDE.md in the project root.
+  //
+  // To turn on:
+  //   1. Select every line from "START" to "END" below (not these header
+  //      lines). The presets stay commented.
+  //   2. In DEV_TEST_PRESETS, uncomment the presets you want, or add your own.
+  //   3. Open Create Game, tick the [TEST] artifacts, and create the game.
+  //
+  // Test artifacts are saved ONLY inside the game you create
+  // (sessions/{gameCode}), never in ArtifactCatalog. Delete that game when
+  // you're done (ARTIFACT_FINDING_TESTING_GUIDE.md, "Cleaning up"): it holds your real coordinates.
+  //
+  // Comment the block out again before committing.
+  // ----------------------------- START -----------------------------
+//   useEffect(() => {
+//     if (!__DEV__ || artifactsLoading) return;
+//
+//     // Each preset is an offset from where you are standing when this screen
+//     // opens, in meters. Negative metersNorth = south, negative metersEast =
+//     // west. The find radius is 50 m (FIND_RADIUS_METERS in HomeScreen.js).
+//     // Uncomment the presets you want, change them, or add your own. `key`
+//     // must be unique: it becomes part of the artifact ID. `label` says what
+//     // the preset is for. Don't put distances or directions in it: they are
+//     // added to the name automatically from metersNorth/metersEast, e.g.
+//     // "[TEST] Short walk (100 m N)", so the name always matches the numbers.
+//     const DEV_TEST_PRESETS = [
+//       // --- Does finding work at all? ---
+//       // { key: "here", label: "Right here", metersNorth: 0, metersEast: 0 },
+//
+//       // --- Edge of the 50 m find radius ---
+//       // { key: "inside_edge", label: "Just inside range", metersNorth: 40, metersEast: 0 },
+//       // { key: "outside_edge", label: "Just outside range", metersNorth: 0, metersEast: 60 },
+//
+//       // --- Two artifacts in range at once (nearest should be found first) ---
+//       // { key: "pair_near", label: "Pair: nearer", metersNorth: -10, metersEast: 0 },
+//       // { key: "pair_far", label: "Pair: farther", metersNorth: -30, metersEast: 0 },
+//
+//       // --- Short walks in each direction ---
+//       // { key: "walk_n", label: "Short walk", metersNorth: 100, metersEast: 0 },
+//       // { key: "walk_e", label: "Short walk", metersNorth: 0, metersEast: 100 },
+//       // { key: "walk_s", label: "Short walk", metersNorth: -100, metersEast: 0 },
+//       // { key: "walk_w", label: "Short walk", metersNorth: 0, metersEast: -100 },
+//       // { key: "walk_ne", label: "Diagonal walk", metersNorth: 100, metersEast: 100 },
+//
+//       // --- Longer walks ---
+//       // { key: "far_n", label: "Long walk", metersNorth: 300, metersEast: 0 },
+//       // { key: "very_far", label: "Very far, not findable from the start", metersNorth: 0, metersEast: -1000 },
+//     ];
+//     if (DEV_TEST_PRESETS.length === 0) return;
+//
+//     let cancelled = false;
+//     (async () => {
+//       // Required here rather than at the top of the file, so uncommenting
+//       // this one block is all it takes.
+//       const Location = require("expo-location");
+//       try {
+//         const { status } = await Location.requestForegroundPermissionsAsync();
+//         if (status !== "granted") {
+//           Alert.alert(
+//             "Dev test artifacts",
+//             "Location permission is needed to place test artifacts."
+//           );
+//           return;
+//         }
+//         const { coords } = await Location.getCurrentPositionAsync({
+//           accuracy: Location.Accuracy.High,
+//         });
+//         if (cancelled) return;
+//
+//         // About 111,320 m per degree of latitude. A degree of longitude gets
+//         // shorter the farther you are from the equator.
+//         const metersPerDegLat = 111320;
+//         const metersPerDegLon =
+//           111320 * Math.cos((coords.latitude * Math.PI) / 180);
+//
+//         const testOptions = DEV_TEST_PRESETS.map((preset) => {
+//           // Distance and direction are worked out from the offsets, so the
+//           // name and hint always match where the artifact really is, even
+//           // after you change the numbers.
+//           const distance = Math.round(
+//             Math.hypot(preset.metersNorth, preset.metersEast)
+//           );
+//           // Nearest of the 8 compass points: [abbreviation, word].
+//           const COMPASS = [
+//             ["N", "north"], ["NE", "northeast"], ["E", "east"], ["SE", "southeast"],
+//             ["S", "south"], ["SW", "southwest"], ["W", "west"], ["NW", "northwest"],
+//           ];
+//           const bearing =
+//             ((Math.atan2(preset.metersEast, preset.metersNorth) * 180) / Math.PI + 360) % 360;
+//           const [dirShort, dirWord] = COMPASS[Math.round(bearing / 45) % 8];
+//           const distanceText =
+//             distance >= 1000 ? `${+(distance / 1000).toFixed(1)} km` : `${distance} m`;
+//
+//           const name =
+//             distance === 0
+//               ? `[TEST] ${preset.label} (0 m)`
+//               : `[TEST] ${preset.label} (${distanceText} ${dirShort})`;
+//           // No coordinates in any text: game data is visible to other players.
+//           const hint =
+//             distance === 0
+//               ? "Right where this game was set up."
+//               : `About ${distanceText} ${dirWord} of where this game was set up.`;
+//           return {
+//             id: `devtest_${preset.key}`,
+//             name,
+//             hint,
+//             raw: {
+//               name,
+//               description: "Development test artifact. Not part of the real game.",
+//               locationHint: hint,
+//               // Each test artifact needs its own location name: locations are
+//               // grouped by name, and a location that isn't in the catalog
+//               // keeps only one artifact.
+//               locationName: name,
+//               latitude: coords.latitude + preset.metersNorth / metersPerDegLat,
+//               longitude: coords.longitude + preset.metersEast / metersPerDegLon,
+//               isChallenge: false,
+//             },
+//           };
+//         });
+//
+//         // Add to the top of the list (not ticked: you choose which to use).
+//         // Filtering first avoids duplicates if this runs again.
+//         setArtifactOptions((prev) => [
+//           ...testOptions,
+//           ...prev.filter((a) => !String(a.id).startsWith("devtest_")),
+//         ]);
+//       } catch (e) {
+//         Alert.alert(
+//           "Dev test artifacts",
+//           `Couldn't place test artifacts: ${e?.message ?? e}`
+//         );
+//       }
+//     })();
+//
+//     return () => {
+//       cancelled = true;
+//     };
+//   }, [artifactsLoading]);
+  // ------------------------------ END ------------------------------
+  // ===================== END DEV TEST ARTIFACTS =====================
+
+  // ===================== DEV TEST CLEANUP =====================
+  // Deletes YOUR test games (games you created that contain test
+  // artifacts), so your real coordinates don't stay in the shared database.
+  // No Firebase console access needed. Full guide: ARTIFACT_FINDING_TESTING_GUIDE.md, "Cleaning up".
+  //
+  // To run:
+  //   1. Select every line from "START" to "END" below (not these header
+  //      lines) and toggle the comment once (VS Code: Cmd+/ or Ctrl+/).
+  //   2. Open the Create Game screen. You'll be asked to confirm before
+  //      anything is deleted, then shown what was deleted. Games you have
+  //      left are found too.
+  //   3. Comment the block out again.
+  //
+  // Only games you created AND that contain test artifacts are deleted.
+  // Real games and other people's games are never touched.
+  // ----------------------------- START -----------------------------
+//   useEffect(() => {
+//     if (!__DEV__ || !user?.uid) return;
+//
+//     // Required here rather than at the top of the file, so uncommenting this
+//     // one block is all it takes.
+//     const { update } = require("firebase/database");
+//
+//     // Deletes each game together with every player's link to it, in ONE
+//     // atomic write: either all of it happens or none of it does. Deleting
+//     // step by step could stop halfway and leave a game that is still listed
+//     // and joinable but whose players can no longer leave it.
+//     const deleteTestGames = async (testGames) => {
+//       const deleted = [];
+//       const failed = [];
+//       for (const { code, session } of testGames) {
+//         try {
+//           // The same paths as the documented process (types/updated_readme.md,
+//           // "Deleting a Session"), written together instead of one by one.
+//           // sessions/{code} holds the game's artifacts and locations: the
+//           // only places your test coordinates are stored.
+//           const updates = { [`sessions/${code}`]: null };
+//           const linkedUserIds = new Set([
+//             ...Object.keys(session.participants ?? {}),
+//             session.creatorId,
+//           ]);
+//           for (const uid of linkedUserIds) {
+//             updates[`users/${uid}/sessionsJoined/${code}`] = null;
+//             const current = await get(
+//               ref(database, `${baseNode}/users/${uid}/currentSession`)
+//             );
+//             if (current.val() === code) {
+//               updates[`users/${uid}/currentSession`] = null;
+//             }
+//           }
+//           await update(ref(database, baseNode), updates);
+//
+//           // Confirm the game is really gone.
+//           const check = await get(ref(database, `${baseNode}/sessions/${code}`));
+//           if (check.exists()) throw new Error("the game still exists");
+//           deleted.push(code);
+//         } catch (e) {
+//           failed.push(`${code}: ${e?.message ?? e}`);
+//         }
+//       }
+//       Alert.alert(
+//         "Dev test cleanup",
+//         [
+//           deleted.length ? `Deleted: ${deleted.join(", ")}` : "",
+//           failed.length ? `Failed:\n${failed.join("\n")}` : "",
+//         ]
+//           .filter(Boolean)
+//           .join("\n\n")
+//       );
+//     };
+//
+//     (async () => {
+//       try {
+//         // Looks through ALL games, not only the ones on your user record, so
+//         // games you have left (or never joined) are found too. Only games
+//         // that YOU created AND that contain test artifacts are deleted. Real
+//         // games and other people's games are never touched.
+//         const snapshot = await get(ref(database, `${baseNode}/sessions`));
+//         const testGames = Object.entries(snapshot.val() ?? {})
+//           .filter(
+//             ([, session]) =>
+//               session?.creatorId === user.uid &&
+//               Object.keys(session?.artifacts ?? {}).some((id) =>
+//                 id.startsWith("devtest_")
+//               )
+//           )
+//           .map(([code, session]) => ({ code, session }));
+//
+//         if (testGames.length === 0) {
+//           Alert.alert("Dev test cleanup", "No test games of yours were found.");
+//           return;
+//         }
+//
+//         Alert.alert(
+//           "Delete test games?",
+//           `This permanently deletes ${testGames.length} test game(s): ` +
+//             testGames.map((g) => g.code).join(", "),
+//           [
+//             { text: "Cancel", style: "cancel" },
+//             {
+//               text: "Delete",
+//               style: "destructive",
+//               onPress: () => deleteTestGames(testGames),
+//             },
+//           ]
+//         );
+//       } catch (e) {
+//         Alert.alert(
+//           "Dev test cleanup",
+//           `Couldn't look for test games: ${e?.message ?? e}`
+//         );
+//       }
+//     })();
+//   }, [user?.uid]);
+  // ------------------------------ END ------------------------------
+  // =================== END DEV TEST CLEANUP ===================
+
   useEffect(() => {
     let isMounted = true;
 
