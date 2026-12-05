@@ -7,6 +7,45 @@ import { onValue, ref } from "firebase/database";
 
 export const ArtifactsContext = createContext(null);
 
+// ---- Dev test cleanup reminders (development builds only) ----
+// Test games hold the developer's real coordinates in the shared database
+// (see ARTIFACT_FINDING_TESTING_GUIDE.md), so remind them in the console to
+// delete a test game once they're done with it.
+
+/** True if a game's artifacts include dev test artifacts. */
+export const hasDevTestArtifacts = (artifactIds) =>
+  artifactIds.some((id) => String(id).startsWith("devtest_"));
+
+// One action (e.g. ending a game, then the screen changing) can trigger
+// several reminders for the same game; only the first within this window is
+// logged.
+const REMINDER_WINDOW_MS = 10000;
+const lastReminderAt = new Map(); // game code -> time of last reminder
+
+/**
+ * Logs a reminder to delete a test game.
+ * @param code The test game's code
+ * @param situation "ended", "left" or "navigated away"
+ */
+export function remindDevTestCleanup(code, situation) {
+  if (!__DEV__ || !code) return;
+  const now = Date.now();
+  if (now - (lastReminderAt.get(code) ?? -Infinity) < REMINDER_WINDOW_MS) return;
+  lastReminderAt.set(code, now);
+
+  const what = {
+    ended: `Test game ${code} has ended.`,
+    left: `You left test game ${code}.`,
+    "navigated away": `You navigated away from test game ${code}.`,
+  }[situation] ?? `Test game ${code}:`;
+  console.log(
+    `[DEV TEST] ${what} It still holds your real coordinates in the shared ` +
+      "database. If you won't use it again, delete it: set DEV_TEST_CLEANUP " +
+      "to true at the top of screens/CreateGameScreen.js and open Create Game " +
+      '(ARTIFACT_FINDING_TESTING_GUIDE.md, "Cleaning up").'
+  );
+}
+
 export const ArtifactsProvider = ({ children }) => {
   const [artifacts, setArtifacts] = useState([]);
   const [foundArtifactIds, setFoundArtifactIds] = useState([]);
@@ -25,11 +64,34 @@ export const ArtifactsProvider = ({ children }) => {
     );
     let unsubscribeSession = () => {};
     let unsubscribeFound = () => {};
+    let unsubscribeGameState = () => {};
+
+    // For the dev test cleanup reminders: about the current game.
+    let devSessionId = null;
+    let devIsTestGame = false;
+    let devGameEnded = false;
+    let devEndedReminded = false;
+    const devRemindIfEnded = () => {
+      if (devIsTestGame && devGameEnded && !devEndedReminded) {
+        devEndedReminded = true;
+        remindDevTestCleanup(devSessionId, "ended");
+      }
+    };
 
     const unsubscribeUser = onValue(currentSessionRef, (snapshot) => {
       const sessionId = snapshot.val();
       unsubscribeSession();
       unsubscribeFound();
+      unsubscribeGameState();
+
+      // The current game changed (left it, or switched to another).
+      if (devSessionId && devSessionId !== sessionId && devIsTestGame) {
+        remindDevTestCleanup(devSessionId, "left");
+      }
+      devSessionId = sessionId;
+      devIsTestGame = false;
+      devGameEnded = false;
+      devEndedReminded = false;
 
       if (!sessionId) {
         setArtifacts([]);
@@ -43,6 +105,8 @@ export const ArtifactsProvider = ({ children }) => {
       );
       unsubscribeSession = onValue(sessionRef, (sessionSnapshot) => {
         const sessionArtifacts = sessionSnapshot.val() ?? {};
+        devIsTestGame = hasDevTestArtifacts(Object.keys(sessionArtifacts));
+        devRemindIfEnded();
         setArtifacts(
           Object.entries(sessionArtifacts).map(([id, data]) => ({
             id,
@@ -59,11 +123,24 @@ export const ArtifactsProvider = ({ children }) => {
       unsubscribeFound = onValue(foundRef, (foundSnapshot) => {
         setFoundArtifactIds(Object.keys(foundSnapshot.val() ?? {}));
       });
+
+      // Dev only: notice when a test game ends, to remind about cleanup.
+      if (__DEV__) {
+        const gameStateRef = ref(
+          database,
+          `${DATABASE_CONFIG.baseNode}/sessions/${sessionId}/gameState`
+        );
+        unsubscribeGameState = onValue(gameStateRef, (stateSnapshot) => {
+          devGameEnded = stateSnapshot.val() === "FINISHED";
+          devRemindIfEnded();
+        });
+      }
     });
 
     return () => {
       unsubscribeSession();
       unsubscribeFound();
+      unsubscribeGameState();
       unsubscribeUser();
     };
   }, [user]);

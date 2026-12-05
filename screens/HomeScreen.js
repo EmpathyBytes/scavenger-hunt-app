@@ -24,7 +24,6 @@ import BottomSheet, {
 } from "@gorhom/bottom-sheet";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import MapView, { Marker } from "react-native-maps";
-import * as Location from "expo-location";
 import Entypo from "@expo/vector-icons/Entypo";
 import LeaderboardScreen from "./home_screens/LeaderboardScreen";
 import { useAuth } from "../contexts/AuthContext";
@@ -33,9 +32,12 @@ import { LocationsContext } from "../contexts/LocationsContext";
 import {
   ArtifactsContext,
   useFoundLocationIds,
+  hasDevTestArtifacts,
+  remindDevTestCleanup,
 } from "../contexts/ArtifactsContext";
 import { UserService } from "../services/UserService";
 import LocationModal from "../components/LocationModal";
+import { useLiveLocation } from "../contexts/LiveLocationContext";
 import EndGameModal from "../components/EndGameModal";
 import BasicButton from "../components/BasicButton";
 
@@ -48,17 +50,17 @@ const POINTS_PER_ARTIFACT = 10;
 // How close (in meters) a player must be to an artifact to find it.
 const FIND_RADIUS_METERS = 50;
 
-// Longest to wait for a location reading before giving up.
-const LOCATION_TIMEOUT_MS = 15000;
+// A location reading is a fuzzy circle: "accuracy 30 m" means the player is
+// probably within 30 m of the reported spot. When a reading is fuzzy, the
+// player gets up to this much extra reach (in meters), so drifting GPS near or
+// inside buildings doesn't turn someone away while they stand at an artifact.
+// Sharp outdoor readings (5-15 m) barely change the radius.
+const ACCURACY_ALLOWANCE_M = 20;
 
-// Rejects if `promise` hasn't settled within `ms` milliseconds.
-function withTimeout(promise, ms) {
-  let timer;
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error("Timed out")), ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-}
+// Readings less accurate than this (in meters) are rejected as too vague to
+// decide a find. iPhones indoors often report exactly 65 m (Wi-Fi
+// positioning), so 65 still allows finds inside buildings.
+const MAX_FIND_ACCURACY_M = 65;
 
 // Size of the find button's magnifying-glass icon. In Entypo's
 // magnifying-glass the lens hole spans about 20%–64% of the icon on both
@@ -167,6 +169,44 @@ useEffect(() => {
   });
   // Blocks a second tap while a find is running.
   const findInProgress = useRef(false);
+  // Same, for showing it: the find button is dimmed while a find runs.
+  const [finding, setFinding] = useState(false);
+  // The app-wide location stream, so a find can usually use a recent reading
+  // instead of waiting for a fresh one. Asks for permission when the map
+  // opens, if it hasn't been granted yet.
+  const liveLocation = useLiveLocation({ prompt: true });
+
+  // Dev only: remind to delete a test game when navigating away from it
+  // (ending or leaving a game is reminded about in ArtifactsContext). Screens
+  // opened on top of the game, like artifact details, don't count.
+  const devTestGameRef = useRef(null);
+  devTestGameRef.current =
+    currentSession?.sessionId &&
+    hasDevTestArtifacts((Array.isArray(artifacts) ? artifacts : []).map((a) => a?.id))
+      ? currentSession.sessionId
+      : null;
+  useEffect(() => {
+    if (!__DEV__) return;
+    const IN_GAME_SCREENS = [
+      "AboutUsScreen",
+      "ArtifactInfoScreen",
+      "LocationInfoScreen",
+    ];
+    const remind = () => {
+      if (devTestGameRef.current) {
+        remindDevTestCleanup(devTestGameRef.current, "navigated away");
+      }
+    };
+    const unsubscribeBlur = navigation.addListener("blur", () => {
+      const state = navigation.getState();
+      const nextScreen = state?.routes?.[state.index]?.name;
+      if (!IN_GAME_SCREENS.includes(nextScreen)) remind();
+    });
+    return () => {
+      unsubscribeBlur();
+      remind(); // this screen closed, e.g. replaced by another
+    };
+  }, [navigation]);
   // Load font
   const [fontsLoaded] = useFonts({
     Figtree_400Regular,
@@ -209,6 +249,7 @@ useEffect(() => {
     // award the same artifact twice.
     if (findInProgress.current) return;
     findInProgress.current = true;
+    setFinding(true);
     try {
       const userId = user?.uid;
       const sessionId = currentSession?.sessionId;
@@ -231,45 +272,42 @@ useEffect(() => {
         return;
       }
 
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== "granted") {
+      // Usually immediate: the best recent reading from the stream. If none
+      // is accurate enough yet, this waits a few seconds for a better one.
+      const { fix, error } = await liveLocation.getBestFix();
+      if (error === "denied") {
         Alert.alert(
           "Location permission required",
           "Please allow location access in app settings."
         );
         return;
       }
-      // Without a time limit, a reading that never arrives (indoors, or on
-      // some Android phones) would leave the find button ignoring every tap.
-      let pos;
-      try {
-        pos = await withTimeout(
-          Location.getCurrentPositionAsync({
-            accuracy: Location.Accuracy.High,
-          }),
-          LOCATION_TIMEOUT_MS
-        );
-      } catch {
+      if (error) {
         Alert.alert(
           "Couldn't get your location",
           "Make sure location services are on, then try again. Moving outdoors helps."
         );
         return;
       }
-      const { latitude, longitude, accuracy } = pos.coords;
+      const { latitude, longitude, accuracy } = fix;
 
-      // A reading less precise than the find radius can't tell whether the
-      // player is at an artifact (e.g. iOS "approximate location", or GPS
-      // still warming up), so don't guess.
-      if (typeof accuracy === "number" && accuracy > FIND_RADIUS_METERS) {
+      // Too vague to tell whether the player is at an artifact (e.g. iOS
+      // "approximate location", or no GPS signal), so don't guess.
+      if (accuracy > MAX_FIND_ACCURACY_M) {
         Alert.alert(
           "Location not precise enough",
-          `Your location is only accurate to about ${Math.round(accuracy)} m. ` +
+          (Number.isFinite(accuracy)
+            ? `Your location is only accurate to about ${Math.round(accuracy)} m. `
+            : "Your phone didn't report how accurate your location is. ") +
             "Wait a few seconds or move to an open area, and make sure " +
             "Precise Location is turned on for this app, then try again."
         );
         return;
       }
+
+      // The find radius, plus extra reach for a fuzzy reading (see
+      // ACCURACY_ALLOWANCE_M). At most 50 + 20 = 70 m.
+      const reach = FIND_RADIUS_METERS + Math.min(accuracy, ACCURACY_ALLOWANCE_M);
 
       // Every artifact within range, nearest first.
       const inRange = findable
@@ -277,7 +315,7 @@ useEffect(() => {
           artifact: a,
           dist: getDistanceMeters(latitude, longitude, a.latitude, a.longitude),
         }))
-        .filter(({ dist }) => dist <= FIND_RADIUS_METERS)
+        .filter(({ dist }) => dist <= reach)
         .sort((x, y) => x.dist - y.dist);
 
       const nearestUnfound = inRange.find(
@@ -325,6 +363,7 @@ useEffect(() => {
       Alert.alert("Error", `Failed to find artifact: ${err?.message ?? err}`);
     } finally {
       findInProgress.current = false;
+      setFinding(false);
     }
   }
 
@@ -360,8 +399,8 @@ useEffect(() => {
       {/* Find and About Us buttons side by side in one row, so they stay
           aligned and evenly spaced on every screen size. */}
       <View style={styles.topRightButtons}>
-        <TouchableOpacity onPress={handleFindArtifact}>
-          <View style={styles.findIcon}>
+        <TouchableOpacity onPress={handleFindArtifact} disabled={finding}>
+          <View style={[styles.findIcon, finding && styles.findIconBusy]}>
             {/* Glass-colored fill behind the hollow lens so the icon stays
                 visible over the map. Drawn first, so it sits under the
                 glyph. */}
@@ -559,6 +598,10 @@ const styles = StyleSheet.create({
   findIcon: {
     width: FIND_ICON_SIZE,
     height: FIND_ICON_SIZE,
+  },
+  // Dimmed while a find is running, so it's clear the tap registered.
+  findIconBusy: {
+    opacity: 0.4,
   },
   findIconLens: {
     position: "absolute",
