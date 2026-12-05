@@ -1,13 +1,16 @@
 import React from "react";
-import { Modal, View, StyleSheet, Text } from "react-native";
+import { Modal, View, StyleSheet, Text, Image } from "react-native";
 import BasicButton from "./BasicButton";
 import { SIZES, SPACING, COLORS } from "./theme";
 
+// `image` is optional: an <Image> source shown above the description, e.g.
+// the picture of an artifact the player just found.
 export default function LocationModal({
   visible,
   setModalVisible,
   title = "Location found!",
   description = "More information about the location will appear here.",
+  image,
 }) {
   return (
     <Modal
@@ -18,6 +21,11 @@ export default function LocationModal({
       <View style={styles.modalOverlay}>
         <View style={styles.modalContainer}>
           <Text style={styles.modalTitle}>{title}</Text>
+          {image && (
+            <View style={styles.imageFrame}>
+              <Image source={image} style={styles.image} resizeMode="contain" />
+            </View>
+          )}
           <Text style={styles.modalDescription}>{description}</Text>
           <BasicButton text="Close" onPress={() => setModalVisible(false)} />
         </View>
@@ -49,6 +57,23 @@ const styles = StyleSheet.create({
     fontSize: SIZES.heading,
     fontWeight: "600",
     marginBottom: SPACING.md,
+  },
+  // Fixed square frame so every picture is shown at the same size, centered,
+  // whatever its original shape.
+  imageFrame: {
+    width: "75%",
+    aspectRatio: 1,
+    backgroundColor: COLORS.white,
+    borderRadius: SIZES.radius_container / 2,
+    padding: SPACING.md,
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+    marginBottom: SPACING.md,
+  },
+  image: {
+    width: "100%",
+    height: "100%",
   },
   modalDescription: {
     fontSize: SIZES.body,

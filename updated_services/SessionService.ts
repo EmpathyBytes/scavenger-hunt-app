@@ -1,7 +1,7 @@
 import { BaseService } from './BaseService';
 import { GameState, Session } from '../types/updated_database';
 import { useAuth } from '../contexts/AuthContext';
-import { get } from 'firebase/database';
+import { get, runTransaction } from 'firebase/database';
 
 /**
  * Label shown for a player in leaderboards and player lists
@@ -349,6 +349,63 @@ export class SessionService extends BaseService {
   }
 
   /**
+   * Records that a player found an artifact and awards its points, as one
+   * atomic write
+   *
+   * Unlike calling addFoundArtifact and then addPoints, this:
+   * - Never leaves an artifact marked found without its points (or the
+   *   reverse): both change together or not at all
+   * - Never awards the same artifact twice, even if two finds race
+   * - Downloads only the player's own participant record, not the whole session
+   *
+   * @param sessionId - Unique identifier for the session
+   * @param userId - User ID of the participant
+   * @param artifactId - Artifact ID found by the user
+   * @param points - Points to award for the find
+   * @returns true if the find was recorded, false if the player had already
+   *          found this artifact (nothing is changed)
+   * @throws Error if the artifact is not part of the session
+   * @throws Error if the user is not part of the session
+   */
+  async recordFoundArtifact(
+    sessionId: string,
+    userId: string,
+    artifactId: string,
+    points: number
+  ): Promise<boolean> {
+    if (!(await this.exists(`sessions/${sessionId}/artifacts/${artifactId}`))) {
+      throw new Error('Artifact is not part of this session');
+    }
+
+    let alreadyFound = false;
+    const result = await runTransaction(
+      this.getRef(`sessions/${sessionId}/participants/${userId}`),
+      (participant: any) => {
+        // The first attempt may run on an empty local cache. Returning null
+        // (instead of aborting) makes Firebase retry with the server's value;
+        // if the server has no participant either, nothing is written.
+        if (participant === null) return null;
+
+        if (participant.foundArtifacts?.[artifactId]) {
+          alreadyFound = true;
+          return; // abort: leave the record unchanged
+        }
+        alreadyFound = false;
+        return {
+          ...participant,
+          points: (participant.points ?? 0) + points,
+          foundArtifacts: { ...(participant.foundArtifacts ?? {}), [artifactId]: true },
+        };
+      }
+    );
+
+    if (!result.snapshot.exists()) {
+      throw new Error('User is not part of this session');
+    }
+    return !alreadyFound;
+  }
+
+  /**
    * Removes a found artifact from a participant
    * 
    * Validation Rules:
@@ -526,6 +583,71 @@ export class SessionService extends BaseService {
    * @param callback Function called when data changes, receiving updated session object
    * @returns Function that unsubscribes the listener
    */
+  /**
+   * Subscribes to a session's leaderboard
+   *
+   * Like getSessionLeaderboardEntries, but live: the callback runs right away
+   * and again whenever a player's points change or a player joins or leaves.
+   * - Listens only to sessions/{sessionId}/participants, not the whole session
+   * - Looks up each player's display name once and reuses it
+   * - Entries are ordered by points, highest first
+   *
+   * @param sessionId - Session to follow
+   * @param callback - Receives the current entries after each change
+   * @param onError - Optional; called if building the entries fails
+   * @returns Function that stops listening
+   */
+  subscribeToLeaderboardEntries(
+    sessionId: string,
+    callback: (
+      entries: Array<{ userId: string; displayName: string; points: number }>
+    ) => void,
+    onError?: (error: unknown) => void
+  ): () => void {
+    const displayNames = new Map<string, string>();
+    let latestUpdate = 0;
+    let active = true;
+
+    const unsubscribe = this.subscribe<Record<string, { points?: number }>>(
+      `sessions/${sessionId}/participants`,
+      async (participants) => {
+        // Name lookups are async, so an older update can finish after a newer
+        // one. Only the newest update is reported.
+        const update = ++latestUpdate;
+        try {
+          const entries = await Promise.all(
+            Object.entries(participants ?? {}).map(async ([userId, participant]) => {
+              if (!displayNames.has(userId)) {
+                displayNames.set(
+                  userId,
+                  playerLabel(
+                    userId,
+                    await this.getData<string>(`users/${userId}/displayName`)
+                  )
+                );
+              }
+              return {
+                userId,
+                displayName: displayNames.get(userId) as string,
+                points: participant?.points ?? 0,
+              };
+            })
+          );
+          if (!active || update !== latestUpdate) return;
+          entries.sort((a, b) => b.points - a.points);
+          callback(entries);
+        } catch (error) {
+          if (active && update === latestUpdate) onError?.(error);
+        }
+      }
+    );
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }
+
   subscribeToSession(sessionId: string, callback: (session: Session | null) => void) {
     return this.subscribe(`sessions/${sessionId}`, (data) => {
       if (!data) {
