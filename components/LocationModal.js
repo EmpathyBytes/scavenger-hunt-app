@@ -1,10 +1,12 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Modal, View, StyleSheet, Text, Image } from "react-native";
 import BasicButton from "./BasicButton";
 import { SIZES, SPACING, COLORS } from "./theme";
+import { ARTIFACT_FALLBACK_IMAGE } from "../contexts/ArtifactsContext";
 
 // `image` is optional: an <Image> source shown above the description, e.g.
-// the picture of an artifact the player just found.
+// the picture of an artifact the player just found. If it fails to load (for
+// example a broken or unreachable imageUrl), the bee is shown instead.
 export default function LocationModal({
   visible,
   setModalVisible,
@@ -12,6 +14,13 @@ export default function LocationModal({
   description = "More information about the location will appear here.",
   image,
 }) {
+  const [imageFailed, setImageFailed] = useState(false);
+
+  // A new picture gets a fresh chance to load.
+  useEffect(() => {
+    setImageFailed(false);
+  }, [image]);
+
   return (
     <Modal
       transparent
@@ -23,7 +32,12 @@ export default function LocationModal({
           <Text style={styles.modalTitle}>{title}</Text>
           {image && (
             <View style={styles.imageFrame}>
-              <Image source={image} style={styles.image} resizeMode="contain" />
+              <Image
+                source={imageFailed ? ARTIFACT_FALLBACK_IMAGE : image}
+                style={styles.image}
+                resizeMode="contain"
+                onError={() => setImageFailed(true)}
+              />
             </View>
           )}
           <Text style={styles.modalDescription}>{description}</Text>

@@ -7,6 +7,54 @@ import { onValue, ref } from "firebase/database";
 
 export const ArtifactsContext = createContext(null);
 
+// ---- Artifact pictures ----
+
+// Bundled pictures for artifacts, keyed by catalog ID (see
+// scripts/artifacts.json). Stand-in until the 3D model viewer is used for the
+// reveal.
+const LOCAL_ARTIFACT_IMAGES = {
+  artifact1: require("../assets/whistle.jpg"), // Whistle
+  artifact2: require("../assets/panda_express_plate.jpg"), // Panda Express Plate
+  artifact3: require("../assets/atari_controller.jpg"), // Atari Controller
+  artifact4: require("../assets/Buzz_Statue.png"), // Buzz Diversity Statue
+  artifact5: require("../assets/modelairplane.png"), // Model Plane
+  artifact6: require("../assets/Bookend.png"), // Bookend
+  artifact7: require("../assets/band_uniform.png"), // Band Uniform and Band Hat
+  artifact8: require("../assets/football.png"), // Football
+  artifact9: require("../assets/blue_donkey_cup.jpg"), // 2023 Original Blue Donkey (Blonkey) cup
+  artifact10: require("../assets/buzz_plushie.jpg"), // 2021 Buzz Plushie
+  artifact11: require("../assets/ramen.jpg"), // Ramen
+  artifact12: require("../assets/Ratcap.png"), // Rat Cap
+  artifact13: require("../assets/dumbbell.jpg"), // Dumbbell
+  artifact14: require("../assets/center_street_north.jpg"), // CENTER STREET
+};
+
+// Shown when an artifact has no picture of its own, or when its picture
+// fails to load (e.g. a broken imageUrl).
+export const ARTIFACT_FALLBACK_IMAGE = require("../assets/bee.png");
+
+/**
+ * Returns the <Image> source for an artifact's picture. Shared so every
+ * screen shows the same picture (currently used by the "Artifact found!"
+ * modal on HomeScreen). Tries each option in order and uses the first one
+ * available:
+ *   1. The artifact's imageUrl from the database (a remote image), if set.
+ *   2. A picture bundled with the app for that artifact ID
+ *      (LOCAL_ARTIFACT_IMAGES above).
+ *   3. The bee picture (assets/bee.png), so the reveal always shows a picture even for
+ *      artifacts that have neither.
+ *
+ * The fallback lives here rather than as a default in LocationModal because
+ * LocationModal is also used for messages that shouldn't show a picture,
+ * such as "No Artifact Nearby".
+ */
+export function getArtifactImageSource(artifact) {
+  if (typeof artifact?.imageUrl === "string" && artifact.imageUrl.trim()) {
+    return { uri: artifact.imageUrl };
+  }
+  return LOCAL_ARTIFACT_IMAGES[artifact?.id] ?? ARTIFACT_FALLBACK_IMAGE;
+}
+
 // ---- Dev test cleanup reminders (development builds only) ----
 // Test games hold the developer's real coordinates in the shared database
 // (see ARTIFACT_FINDING_TESTING_GUIDE.md), so remind them in the console to

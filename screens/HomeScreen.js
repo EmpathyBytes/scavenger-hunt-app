@@ -34,6 +34,7 @@ import {
   useFoundLocationIds,
   hasDevTestArtifacts,
   remindDevTestCleanup,
+  getArtifactImageSource,
 } from "../contexts/ArtifactsContext";
 import { UserService } from "../services/UserService";
 import LocationModal from "../components/LocationModal";
@@ -43,9 +44,16 @@ import BasicButton from "../components/BasicButton";
 
 const { height, width } = Dimensions.get("window");
 
-// Artifacts don't carry a points value in the schema, so every find is worth
-// the same flat amount for now.
-const POINTS_PER_ARTIFACT = 10;
+// Points for a find when the artifact has no valid `points` value of its own
+// (test artifacts, and games created before point tiers were added; see
+// scripts/tier_artifact_points.ts).
+const DEFAULT_ARTIFACT_POINTS = 10;
+
+/** Points awarded for finding this artifact. */
+function getArtifactPoints(artifact) {
+  const points = artifact?.points;
+  return Number.isFinite(points) && points > 0 ? points : DEFAULT_ARTIFACT_POINTS;
+}
 
 // How close (in meters) a player must be to an artifact to find it.
 const FIND_RADIUS_METERS = 50;
@@ -70,42 +78,6 @@ const MAX_FIND_ACCURACY_M = 65;
 // At 42 the glass is about 33pt across, the same visible size as the About Us
 // icon's circle, and its center lines up with that circle's.
 const FIND_ICON_SIZE = 42;
-
-// Bundled pictures for artifacts, keyed by catalog ID (see
-// scripts/artifacts.json). Stand-in until the 3D model viewer is used for the
-// reveal.
-const LOCAL_ARTIFACT_IMAGES = {
-  artifact4: require("../assets/Buzz_Statue.png"), // Buzz Diversity Statue
-  artifact5: require("../assets/modelairplane.png"), // Model Plane
-  artifact6: require("../assets/Bookend.png"), // Bookend
-  artifact7: require("../assets/band_uniform.png"), // Band Uniform and Band Hat
-  artifact8: require("../assets/football.png"), // Football
-  artifact12: require("../assets/Ratcap.png"), // Rat Cap
-  artifact14: require("../assets/center_street_north.jpg"), // CENTER STREET
-};
-
-/**
- * Returns the <Image> source for the picture shown in the "Artifact found!"
- * modal. Tries each option in order and uses the first one available:
- *   1. The artifact's imageUrl from the database (a remote image), if set.
- *   2. A picture bundled with the app for that artifact ID
- *      (LOCAL_ARTIFACT_IMAGES above).
- *   3. The bee placeholder, so the reveal always shows a picture even for
- *      artifacts that have neither.
- *
- * The fallback lives here rather than as a default in LocationModal because
- * LocationModal is also used for messages that shouldn't show a picture,
- * such as "No Artifact Nearby".
- */
-function getArtifactImageSource(artifact) {
-  if (typeof artifact?.imageUrl === "string" && artifact.imageUrl.trim()) {
-    return { uri: artifact.imageUrl };
-  }
-  return (
-    LOCAL_ARTIFACT_IMAGES[artifact?.id] ??
-    require("../assets/bee_placeholder.png")
-  );
-}
 
 // Add new helper to calculate distance
 function getDistanceMeters(lat1, lon1, lat2, lon2) {
@@ -337,12 +309,13 @@ useEffect(() => {
       }
 
       const { artifact } = nearestUnfound;
+      const points = getArtifactPoints(artifact);
       // Marks it found and awards points in one atomic write.
       const recorded = await sessionService.recordFoundArtifact(
         sessionId,
         userId,
         artifact.id,
-        POINTS_PER_ARTIFACT
+        points
       );
       if (!recorded) {
         Alert.alert(
@@ -355,7 +328,7 @@ useEffect(() => {
       // Picture reveal for now; may become the 3D model viewer later.
       setLocationModalContent({
         title: "Artifact found!",
-        description: `${artifact.name || artifact.id}\n+${POINTS_PER_ARTIFACT} points`,
+        description: `${artifact.name || artifact.id}\n+${points} points`,
         image: getArtifactImageSource(artifact),
       });
       setLocationModalVisible(true);
