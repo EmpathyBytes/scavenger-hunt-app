@@ -8,7 +8,7 @@ import {
   TouchableOpacity,
   Linking,
 } from 'react-native';
-import { COLORS, SIZES } from '../components/theme';
+import { COLORS, SIZES, SPACING } from '../components/theme';
 import { Figtree_400Regular, Figtree_600SemiBold, useFonts } from '@expo-google-fonts/figtree';
 import BasicButton from '../components/BasicButton';
 import BackButton from '../components/BackButton';
@@ -109,14 +109,24 @@ const AboutUsScreen = ({ navigation }) => {
             <View key={i} style={styles.dash} />
           ))}
         </View>
-        
-        <BasicButton 
+        <View style={styles.button}>
+          <BasicButton 
           onPress={() => Linking.openURL('https://educast.library.gatech.edu')} 
           activeOpacity={0.8}
           backgroundColor={COLORS.gold}
           text={"Visit the Empathy Bytes Website"}
           textColor={COLORS.white}
           fontSIze={SIZES.body_small}
+          ></BasicButton>
+        </View>
+
+          <BasicButton
+          onPress={() => navigation.navigate("Viewer")}
+            activeOpacity={0.8}
+            backgroundColor={COLORS.gold}
+            text={"Preview 3D Models"}
+            textColor={COLORS.white}
+            fontSIze={SIZES.body_small}
           ></BasicButton>
 
       </ScrollView>
@@ -178,7 +188,9 @@ const styles = StyleSheet.create({
     letterSpacing: 1.2,
     marginTop: 3,
   },
-
+  button: {
+    marginBottom: SPACING.lg,
+  },
   // Card
   card: {
     backgroundColor: COLORS.white,
