@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useContext } from "react";
+import React, { useContext } from "react";
 import {
   Text,
   View,
@@ -13,54 +13,14 @@ import {
   useFonts,
 } from "@expo-google-fonts/figtree";
 import LocationButton from "../../components/LocationButton";
-import { useAuth } from "../../contexts/AuthContext";
-import { useServices } from "../../contexts/ServiceContext";
 import { ArtifactsContext } from "../../contexts/ArtifactsContext";
-import { database } from "../../firebase_config";
-import { ref, onValue } from "firebase/database";
-import { DATABASE_CONFIG } from "../../config/config";
 
 const ArtifactsScreen = ({ setScreenIndex, navigation }) => {
-  const [foundArtifactIds, setFoundArtifactIds] = useState([]);
-  const { user } = useAuth();
-  const { userService } = useServices();
-  const { artifacts } = useContext(ArtifactsContext);
+  const { artifacts, foundArtifactIds } = useContext(ArtifactsContext);
   const [fontsLoaded] = useFonts({
     Figtree_400Regular,
     Figtree_600SemiBold,
   });
-
-  useEffect(() => {
-    if (!user?.uid || !userService) return;
-
-    let unsubscribe = null;
-
-    const setupListener = async () => {
-      try {
-        const sessionId = await userService.getCurrentSession(user.uid);
-        if (!sessionId) return;
-
-        // Set up real-time listener for found artifacts
-        const foundArtifactsPath = `${DATABASE_CONFIG.baseNode}/users/${user.uid}/sessionsJoined/${sessionId}/foundArtifacts`;
-        const foundArtifactsRef = ref(database, foundArtifactsPath);
-
-        unsubscribe = onValue(foundArtifactsRef, (snapshot) => {
-          const foundMap = snapshot.val() || {};
-          setFoundArtifactIds(Object.keys(foundMap));
-        });
-      } catch (error) {
-        console.error("Error setting up found artifacts listener:", error);
-      }
-    };
-
-    setupListener();
-
-    return () => {
-      if (unsubscribe) {
-        unsubscribe();
-      }
-    };
-  }, [user, userService]);
 
   if (!fontsLoaded) {
     return null;

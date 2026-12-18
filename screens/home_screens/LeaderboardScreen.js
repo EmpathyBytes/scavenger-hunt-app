@@ -48,24 +48,28 @@ const LeaderboardScreen = ({ navigation, route }) => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const session = await sessionService.getSession(sessionId);
-        if (session) {
-          setSessionName(session.sessionName || "Session");
-        }
-        const leaderboard = await sessionService.getSessionLeaderboardEntries(
-          sessionId
-        );
+    // The session name only needs loading once.
+    sessionService
+      .getSession(sessionId)
+      .then((session) => {
+        if (session) setSessionName(session.sessionName || "Session");
+      })
+      .catch((error) => console.error("Error fetching session:", error));
+
+    // Live scores: the list updates whenever any player's points change (for
+    // example right after a find), without leaving and reopening this tab.
+    const unsubscribe = sessionService.subscribeToLeaderboardEntries(
+      sessionId,
+      (leaderboard) => {
         setEntries(leaderboard);
-      } catch (error) {
+        setLoading(false);
+      },
+      (error) => {
         console.error("Error fetching leaderboard:", error);
-      } finally {
         setLoading(false);
       }
-    };
-
-    fetchData();
+    );
+    return unsubscribe;
   }, [sessionId, sessionService]);
 
   if (!fontsLoaded) {

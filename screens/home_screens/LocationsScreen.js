@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useContext } from "react";
+import React, { useContext } from "react";
 import { Text, View, FlatList } from "react-native";
 import { COLORS, SIZES } from "../../components/theme";
 import {
@@ -7,54 +7,16 @@ import {
   useFonts,
 } from "@expo-google-fonts/figtree";
 import LocationButton from "../../components/LocationButton";
-import { useAuth } from "../../contexts/AuthContext";
-import { useServices } from "../../contexts/ServiceContext";
 import { LocationsContext } from "../../contexts/LocationsContext";
-import { database } from "../../firebase_config";
-import { ref, onValue } from "firebase/database";
-import { DATABASE_CONFIG } from "../../config/config";
+import { useFoundLocationIds } from "../../contexts/ArtifactsContext";
 
 const LocationsScreen = ({ setScreenIndex, navigation }) => {
-  const [foundLocations, setFoundLocations] = useState([]);
-  const { user } = useAuth();
-  const { userService } = useServices();
   const { locations } = useContext(LocationsContext);
+  const foundLocations = useFoundLocationIds();
   const [fontsLoaded] = useFonts({
     Figtree_400Regular,
     Figtree_600SemiBold,
   });
-
-  useEffect(() => {
-    if (!user?.uid || !userService) return;
-
-    let unsubscribe = null;
-
-    const setupListener = async () => {
-      try {
-        const sessionId = await userService.getCurrentSession(user.uid);
-        if (!sessionId) return;
-
-        // Set up real-time listener for found locations
-        const foundLocationsPath = `${DATABASE_CONFIG.baseNode}/users/${user.uid}/sessionsJoined/${sessionId}/locationsFound`;
-        const foundLocationsRef = ref(database, foundLocationsPath);
-
-        unsubscribe = onValue(foundLocationsRef, (snapshot) => {
-          const locationsMap = snapshot.val() || {};
-          setFoundLocations(Object.keys(locationsMap));
-        });
-      } catch (error) {
-        console.error("Error setting up found locations listener:", error);
-      }
-    };
-
-    setupListener();
-
-    return () => {
-      if (unsubscribe) {
-        unsubscribe();
-      }
-    };
-  }, [user, userService]);
 
   if (!fontsLoaded) {
     return null;
