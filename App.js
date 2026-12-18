@@ -5,6 +5,7 @@ import { AuthProvider } from "./contexts/AuthContext";
 import { LocationsProvider } from "./contexts/LocationsContext"; // Unified context
 import { ServiceProvider } from "./contexts/ServiceContext";
 import { ArtifactsProvider } from "./contexts/ArtifactsContext";
+import { LiveLocationProvider } from "./contexts/LiveLocationContext";
 // Import your screens
 import WelcomeScreen from "./screens/WelcomeScreen";
 import LogInScreen from "./screens/LogInScreen";
@@ -25,6 +26,9 @@ const Stack = createNativeStackNavigator();
 
 export default function App() {
   return (
+    // Location starts streaming at launch (if already permitted), so readings
+    // are ready by the time the player taps find.
+    <LiveLocationProvider>
     <AuthProvider>
       <ServiceProvider>
         <LocationsProvider>
@@ -72,11 +76,16 @@ export default function App() {
                   component={GameResultScreen}
                 />
                 {/* Add other screens here */}
+                <Stack.Screen
+                  name="Viewer"
+                  component={Viewer}
+                />
               </Stack.Navigator>
             </NavigationContainer>
           </ArtifactsProvider>
         </LocationsProvider>
       </ServiceProvider>
     </AuthProvider>
+    </LiveLocationProvider>
   );
 }

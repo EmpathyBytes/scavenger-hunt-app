@@ -111,6 +111,16 @@ export interface Session {
     }
   };
   artifacts: { [artifactId: string]: boolean };
+  locations?: {
+    [locationId: string]: {
+      name: string;
+      hint?: string;
+      description?: string;
+      latitude?: number;
+      longitude?: number;
+      artifacts?: { [artifactId: string]: boolean };
+    };
+  };
 }
 
 // /**
@@ -144,6 +154,8 @@ export interface Session {
  * @property isChallenge - Indicates special challenge status
  * @property imageUrl - URL to the artifact's image
  * @property audioUrl - URL to the artifact's audio file
+ * @property points - Base points for finding it (by distance from campus
+ *   center; see scripts/tier_artifact_points.ts). The app awards 10 if unset.
  */
 export interface Artifact {
   name: string;
@@ -154,6 +166,7 @@ export interface Artifact {
   isChallenge: boolean;
   imageUrl?: string;  // New field for image
   audioUrl?: string;  // New field for audio
+  points?: number;
 }
 
 /**
