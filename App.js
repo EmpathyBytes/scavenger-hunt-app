@@ -19,7 +19,7 @@ import LocationInfoScreen from "./screens/LocationInfoScreen";
 import CreateGameScreen from "./screens/CreateGameScreen";
 import GamePreviewScreen from "./screens/GamePreviewScreen";
 import GameResultScreen from "./screens/GameResultScreen"; 
-import Viewer from "./screens/Viewer"
+import Viewer from "./screens/Viewer";
 // ...other imports
 
 const Stack = createNativeStackNavigator();
@@ -54,6 +54,10 @@ export default function App() {
                 <Stack.Screen
                   name="ArtifactInfoScreen"
                   component={ArtifactInfoScreen}
+                />
+                <Stack.Screen 
+                  name="Viewer"
+                  component={Viewer} 
                 />
                 <Stack.Screen
                   name="LocationInfoScreen"

@@ -1,170 +1,132 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { View, StyleSheet, ActivityIndicator } from "react-native";
+import React, { useState } from "react";
+import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { WebView } from "react-native-webview";
-import BasicButton from "../components/BasicButton";
+import { COLORS } from "../components/theme";
+import BackButton from "../components/BackButton";
 
-const R2_BASE_URL = "https://pub-6bd37d191133487189e31783feee8b19.r2.dev";
-const MODELS = [
-    "Bookend2",
-    "BuzzPlaque",
-    "ashtray",
-    "band_uniform",
-    "football2",
-    "left_converse",
-    "modelairplane",
-];
+// placeholder astronaut file
+const DEFAULT_MODEL_URL = "https://cdn.tinyglb.com/models/9fcd353bf4be439ea2191fe37652835d.glb";
 
-const Viewer = () => {
-    const webViewRef = useRef(null);
-    const [index, setIndex] = useState(0);
-    const [isWebViewReady, setIsWebViewReady] = useState(false);
-    const [isLoading, setIsLoading] = useState(true);
-
-    const htmlContent = useMemo(() => {
-        return `
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-            <script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer/dist/model-viewer.min.js"></script>
-            <style>
-                body, html {
-                    margin: 0;
-                    padding: 0;
-                    width: 100%;
-                    height: 100%;
-                    overflow: hidden;
-                    background-color: transparent;
-                }
-                model-viewer {
-                    width: 100%;
-                    height: 100%;
-                    display: block;
-                }
-            </style>
-        </head>
-        <body>
-            <model-viewer
-                id="mv"
-                src="${R2_BASE_URL}/${MODELS[0]}.glb"
-                loading="eager"
-                reveal="auto"
-                camera-controls
-                shadow-intensity="1">
-            </model-viewer>
-            <script>
-                const mv = document.getElementById("mv");
-
-                function notifyRN(payload) {
-                    window.ReactNativeWebView?.postMessage(JSON.stringify(payload));
-                }
-
-                mv.addEventListener("load", () => {
-                    notifyRN({ type: "model-loaded" });
-                });
-
-                mv.addEventListener("error", () => {
-                    notifyRN({ type: "model-error" });
-                });
-
-                window.setModelSrc = function(url) {
-                    if (mv && mv.getAttribute("src") !== url) {
-                        notifyRN({ type: "model-loading" });
-                        mv.setAttribute("src", url);
-                    }
-                };
-            </script>
-        </body>
-        </html>
-        `;
-    }, []);
-
-    useEffect(() => {
-        if (!isWebViewReady || !webViewRef.current) return;
-        const nextUrl = `${R2_BASE_URL}/${MODELS[index]}.glb`;
-        setIsLoading(true);
-        webViewRef.current.injectJavaScript(`
-            window.setModelSrc && window.setModelSrc(${JSON.stringify(nextUrl)});
-            true;
-        `);
-    }, [index, isWebViewReady]);
-
-    const handleWebViewMessage = (event) => {
-        try {
-            const data = JSON.parse(event.nativeEvent.data);
-            if (data.type === "model-loading") {
-                setIsLoading(true);
-            } else if (data.type === "model-loaded" || data.type === "model-error") {
-                setIsLoading(false);
-            }
-        } catch {
-            // Ignore non-JSON messages
+const buildHtml = (modelURL) => `
+<!DOCTYPE html>
+<html>
+<head>
+    <meta name="viewport" content="width-device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <script type="module" src="https://unpkg.com/@google/model-viewer@3.5.0/dist/model-viewer.min.js"></script>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: transparent;
         }
-    };
+        model-viewer {
+            width: 100%;
+            height: 100%;
+        }
+    </style>
+</head>
+<body>
+    <model-viewer
+        id="mv"
+        src="${String(modelURL).replace(/"/g, "%22")}"
+        camera-controls
+        auto-rotate
+        shadow-intensity="1"
+        alt="3D model of the artifact">
+    </model-viewer>
+    <script>
+        var mv = document.getElementById("mv");
+        mv.addEventListener("load", function () {
+            window.ReactNativeWebView.postMessage("loaded");
+        });
+        mv.addEventListener("error", function () {
+            window.ReactNativeWebView.postMessage("error");
+        });
+    </script>
+</body>
+</html>
+`;
 
-    return (
-        <View style={styles.container}>
-            <View style={styles.webview}>
-                <WebView
-                    ref={webViewRef}
-                    originWhitelist={["*"]}
-                    source={{ html: htmlContent }}
-                    style={styles.webview}
-                    javaScriptEnabled={true}
-                    domStorageEnabled={true}
-                    scrollEnabled={false}
-                    onLoadEnd={() => setIsWebViewReady(true)}
-                    onMessage={handleWebViewMessage}
-                />
 
-                {isLoading && (
-                    <View style={styles.spinnerOverlay} pointerEvents="none">
-                        <ActivityIndicator size="large" color="#000000" />
-                    </View>
-                )}
-            </View>
+const Viewer = ({ navigation, route }) => {
+  // Optional params sent by the screen that navigates here.
+  const modelUrl = route?.params?.modelUrl || DEFAULT_MODEL_URL;
+  const title = route?.params?.title;
+  const [status, setStatus] = useState("loading"); // loading | ready | error
 
-            <View style={styles.view}>
-                <BasicButton
-                    text="<"
-                    fontSize={32}
-                    onPress={() =>
-                        setIndex((prev) => (prev - 1 + MODELS.length) % MODELS.length)
-                    }
-                />
-                <BasicButton
-                    text=">"
-                    fontSize={32}
-                    onPress={() =>
-                        setIndex((prev) => (prev + 1) % MODELS.length)
-                    }
-                />
-            </View>
-        </View>
-    );
+  return (
+    <View style={styles.container}>
+      <BackButton
+        style={styles.backButton}
+        backgroundColor={COLORS.beige}
+        onPress={() => navigation.goBack()}
+      />
+      {title ? <Text style={styles.title}>{title}</Text> : null}
+
+      <View style={styles.viewerArea}>
+        <WebView
+          originWhitelist={["*"]}
+          source={{ html: buildHtml(modelUrl) }}
+          style={styles.webview}
+          javaScriptEnabled={true}
+          domStorageEnabled={true}
+          scrollEnabled={false}
+          onMessage={(e) =>
+            setStatus(e.nativeEvent.data === "error" ? "error" : "ready")
+          }
+          onError={() => setStatus("error")}
+          onHttpError={() => setStatus("error")}
+        />
+        {status === "loading" && (
+          <View style={styles.overlay} pointerEvents="none">
+            <ActivityIndicator size="large" color={COLORS.navy} />
+          </View>
+        )}
+        {status === "error" && (
+          <View style={styles.overlay} pointerEvents="none">
+            <Text style={styles.errorText}>3D model unavailable</Text>
+          </View>
+        )}
+      </View>
+    </View>
+  );
 };
 
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: "#fff",
-    },
-    webview: {
-        flex: 4,
-    },
-    spinnerOverlay: {
-        ...StyleSheet.absoluteFillObject,
-        justifyContent: "center",
-        alignItems: "center",
-        backgroundColor: "rgba(255, 255, 255, 0.7)",
-    },
-    view: {
-        flex: 1,
-        flexDirection: "row",
-        justifyContent: "center",
-        alignItems: "center",
-        gap: 50,
-    },
+  container: {
+    flex: 1,
+    backgroundColor: COLORS.beige,
+  },
+  backButton: {
+    marginTop: 50,
+    marginLeft: 30,
+    marginBottom: 10,
+  },
+  title: {
+    fontSize: 32,
+    textAlign: "center",
+    color: COLORS.navy,
+    marginBottom: 10,
+  },
+  viewerArea: {
+    flex: 1,
+  },
+  webview: {
+    flex: 1,
+    backgroundColor: "transparent",
+  },
+  overlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  errorText: {
+    fontSize: 16,
+    color: COLORS.navy,
+  },
 });
 
 export default Viewer;
